@@ -1,0 +1,5 @@
+{
+    "api": true,
+    "credentialsHeader": "X-Oidc-Token",
+    "implementationClassName": "Espo\\Modules\\OidcBearer\\Classes\\BearerLogin"
+}
