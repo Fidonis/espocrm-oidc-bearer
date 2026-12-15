@@ -48,6 +48,32 @@ created: every request carries its own token.
 
 The method does not appear in EspoCRM's administration UI.
 
+## User type and teams from the sign-in groups
+
+The module also wraps EspoCRM's user provider of the browser sign-in (OIDC): after
+EspoCRM found or created the user, the user type and chosen teams follow the groups in
+the identity provider's group claim (`oidcGroupClaim`), on every sign-in. Settings in
+`data/config.php`; without them nothing changes:
+
+| Parameter | Meaning |
+|---|---|
+| `oidcRoleAdminGroup` | a group that makes the user an administrator; a user signing in without it becomes a regular user again. Promotion happens only with `oidcAllowAdminUser` on, since EspoCRM refuses the OIDC sign-in of administrators otherwise |
+| `oidcRoleTeams` | `{team id: group}`: the user is in the team while the group is in the claim and leaves it when it is not; other teams stay. Use it instead of `oidcSyncTeams`, which replaces all teams of the user |
+| `oidcRoleKeepUserNames` | user names that cannot use single sign-on at all (the break-glass administrator): the browser sign-in is refused before EspoCRM looks up, syncs or creates the user (the name compared without regard to case), and so is a bearer sign-in. The account signs in with its password only, and an identity provider account of the same name never becomes it |
+
+Super-admins, portal and API users are never changed. A sign-in whose token carries no
+group claim at all changes nothing and logs a warning: a missing mapper must not demote
+every administrator. After a change the user's cached access table is cleared, so the next
+request uses the new type. Bearer sign-ins (`X-Oidc-Token`) never change a user: with
+`oidcBearerAllowAdmin` on, a withdrawn administrator keeps the administrator type for
+bearer requests until the next browser sign-in.
+
+**The group claim must reach EspoCRM even for a user without any mapped group.** Keycloak
+leaves a claim out when its list is empty, which looks like a missing mapper, so the
+withdrawal of the user's last group would change nothing. Send a claim that is never
+empty, for example all realm roles of a client with full scope (each user has
+`default-roles-<realm>`), not only the groups named here.
+
 ## Operating notes
 
 - EspoCRM blocks an IP address after more than 10 refused sign-ins within 60 seconds
@@ -60,9 +86,11 @@ The method does not appear in EspoCRM's administration UI.
 ## Tests
 
 `tests/run.sh` starts EspoCRM, MariaDB and a static key set in Docker, installs the
-module and runs 24 cases (valid person, service account and admin tokens; refused
+module and runs 25 cases (valid person, service account and admin tokens; refused
 expired, untyped, multi-audience, foreign-issuer, foreign-key, unsigned, HMAC and
-tampered tokens). `ESPOCRM_IMAGE` selects the EspoCRM image; `KEEP=1` leaves the stack
+tampered tokens) and, inside the container, `tests/role-sync.php` (grant, withdrawal,
+missing claim, break-glass user refused in any letter case and left unsynced, teams),
+then a bearer token for a kept user name. `ESPOCRM_IMAGE` selects the EspoCRM image; `KEEP=1` leaves the stack
 running.
 
 Tested with EspoCRM 10.0.11.
