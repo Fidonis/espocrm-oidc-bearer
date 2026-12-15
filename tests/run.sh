@@ -2,7 +2,7 @@
 # Integration test of the OidcBearer module against a real EspoCRM.
 # Usage: tests/run.sh   (needs docker, openssl, curl, python3)
 set -uo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")" || exit 1
 U=http://127.0.0.1:18080/api/v1
 ISS=https://kc.example/realms/papaia; AUD=mcp-espocrm
 fails=0
