@@ -73,6 +73,9 @@ c=$(curl -s -o /dev/null -w '%{http_code}' "$U/App/user"); check "no credentials
 # User type and teams from the sign-in groups (RoleUserProvider), in the container.
 docker compose cp role-sync.php espocrm:/tmp/role-sync.php >/dev/null 2>&1
 docker compose exec -T espocrm su www-data -s /bin/sh -c "php /tmp/role-sync.php" || fails=$((fails+1))
+# role-sync.php put boss.test on oidcRoleKeepUserNames: no bearer sign-in either.
+sleep 3  # the web server's opcache rereads data/config.php after 2 s
+c=$(call "$(tok "$(pl boss.test)")"); check "bearer refused for a kept user name" 401 "$c"
 
 [ "${KEEP:-0}" = 1 ] || docker compose down -v -t 5 >/dev/null 2>&1
 rm -rf work

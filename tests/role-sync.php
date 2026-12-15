@@ -78,7 +78,7 @@ $writer->setMultiple([
     'oidcAllowAdminUser' => true,
     'oidcRoleAdminGroup' => 'crm-admin',
     'oidcRoleTeams' => (object) [$users => 'crm-user', $admins => 'crm-admin'],
-    'oidcRoleKeepUserNames' => ['admin'],
+    'oidcRoleKeepUserNames' => ['Admin', 'keep.new', 'boss.test'],
 ]);
 $writer->save();
 
@@ -88,8 +88,8 @@ $property = new ReflectionProperty(OidcLogin::class, 'userProvider');
 check('sign-in uses RoleUserProvider', RoleUserProvider::class, get_class($property->getValue($login)));
 
 $provider = $factory->create(RoleUserProvider::class);
-$signIn = function (string $name, ?array $groups) use ($provider): ?User {
-    $claims = ['sub' => "s-$name", 'iss' => 'https://kc.example/realms/papaia', 'preferred_username' => $name];
+$signIn = function (string $name, ?array $groups, array $extra = []) use ($provider): ?User {
+    $claims = ['sub' => "s-$name", 'iss' => 'https://kc.example/realms/papaia', 'preferred_username' => $name] + $extra;
     if ($groups !== null) {
         $claims['groups'] = $groups;
     }
@@ -115,8 +115,21 @@ check('no group claim: left unchanged', ['admin', [$own]], state($em, 'alex.admi
 $signIn('alex.admin', []);
 check('empty group claim: withdrawn', ['regular', [$own]], state($em, 'alex.admin'));
 
-$signIn('admin', []);
-check('break-glass admin never changed', 'admin', state($em, 'admin')[0]);
+// The break-glass account (oidcRoleKeepUserNames) is refused before EspoCRM's
+// provider finds, syncs or creates a user: password sign-in only.
+$adminBefore = $em->getRDBRepository('User')->where(['userName' => 'admin'])->findOne();
+$adminName = [$adminBefore->get('lastName'), $adminBefore->get('emailAddress')];
+foreach (['admin', 'Admin', 'ADMIN'] as $name) {
+    check("break-glass sign-in as $name refused", null, $signIn($name, ['crm-admin'],
+        ['family_name' => 'Intruder', 'email' => 'intruder@example.org'])?->getUserName());
+}
+$adminAfter = $em->getRDBRepository('User')->where(['userName' => 'admin'])->findOne();
+check('break-glass admin not synced from the token', $adminName,
+    [$adminAfter->get('lastName'), $adminAfter->get('emailAddress')]);
+check('break-glass admin type unchanged', 'admin', state($em, 'admin')[0]);
+check('kept name not created', null, $signIn('keep.new', ['crm-user']));
+check('kept name: no user exists', null,
+    $em->getRDBRepository('User')->where(['userName' => 'keep.new'])->findOne()?->getId());
 
 $signIn('nina.new', ['crm-admin']);
 $created = state($em, 'nina.new');

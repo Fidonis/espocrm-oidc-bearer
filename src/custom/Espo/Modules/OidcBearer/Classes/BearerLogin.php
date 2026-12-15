@@ -141,6 +141,16 @@ class BearerLogin implements Login
             return Result::fail(FailReason::DENIED);
         }
 
+        // The break-glass account (oidcRoleKeepUserNames) signs in with its password only.
+        $keep = $this->config->get('oidcRoleKeepUserNames');
+
+        if (is_array($keep) && in_array(strtolower($user->getUserName() ?? ''),
+            array_map(fn ($name) => is_string($name) ? strtolower($name) : null, $keep), true)) {
+            $this->log->warning('OidcBearer: bearer sign-in refused for a user of oidcRoleKeepUserNames.');
+
+            return Result::fail(FailReason::DENIED);
+        }
+
         // The identity provider has handled any second factor.
         return Result::success($user)->withBypassSecondStep();
     }

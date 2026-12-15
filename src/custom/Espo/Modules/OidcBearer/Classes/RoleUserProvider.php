@@ -22,7 +22,9 @@ use Espo\Core\Acl\Cache\Clearer as AclCacheClearer;
 use Espo\Core\Authentication\Oidc\ConfigDataProvider as OidcConfig;
 use Espo\Core\Authentication\Oidc\UserProvider;
 use Espo\Core\Authentication\Oidc\UserProvider\DefaultUserProvider;
+use Espo\Core\Authentication\Oidc\UserProvider\Sync;
 use Espo\Core\Authentication\Oidc\UserProvider\UserInfo;
+use Espo\Core\Authentication\Oidc\UserProvider\UserRepository;
 use Espo\Core\Utils\Config;
 use Espo\Core\Utils\Log;
 use Espo\Entities\User;
@@ -41,8 +43,12 @@ use Espo\ORM\EntityManager;
  *                            while the token carries the group and taken out
  *                            when it does not; every other team stays as it is
  *                            (EspoCRM's own team sync replaces all teams).
- *   oidcRoleKeepUserNames    user names never changed here (the break-glass
- *                            administrator).
+ *   oidcRoleKeepUserNames    user names that cannot sign in here at all (the
+ *                            break-glass administrator): the sign-in is refused
+ *                            before EspoCRM's provider finds, syncs or creates
+ *                            the user, so the account is reachable by its
+ *                            password only and an identity provider account
+ *                            with the same name never becomes it.
  *
  * Only regular users and administrators are changed; super-admins and portal
  * users never. A token without the group claim at all (a mapper missing in the
@@ -57,18 +63,96 @@ class RoleUserProvider implements UserProvider
         private Config $config,
         private EntityManager $entityManager,
         private AclCacheClearer $aclCacheClearer,
+        private Sync $sync,
+        private UserRepository $userRepository,
         private Log $log,
     ) {}
 
     public function get(UserInfo $userInfo): ?User
     {
+        if ($this->isKept($userInfo)) {
+            return null;
+        }
+
         $user = $this->defaultProvider->get($userInfo);
+
+        if ($user && $this->isKeptName($user->getUserName())) {
+            return null;
+        }
 
         if ($user) {
             $this->apply($user, $userInfo);
         }
 
         return $user;
+    }
+
+    /**
+     * True when the sign-in names a user of oidcRoleKeepUserNames, by the name in
+     * the token (normalized like EspoCRM's provider) or by the user the database
+     * finds for it (its comparison ignores case).
+     */
+    private function isKept(UserInfo $userInfo): bool
+    {
+        if ($this->keepNames() === []) {
+            return false;
+        }
+
+        $claim = $this->oidcConfig->getUsernameClaim();
+        $username = $claim ? $userInfo->get($claim) : null;
+
+        if (!is_string($username) || $username === '') {
+            // EspoCRM's provider refuses the sign-in with its own error.
+            return false;
+        }
+
+        $normalized = $this->sync->normalizeUsername($username);
+
+        if ($this->isKeptName($normalized)) {
+            return true;
+        }
+
+        $found = $this->userRepository->findByUsername($normalized);
+
+        return $found !== null && $this->isKeptName($found->getUserName());
+    }
+
+    private function isKeptName(?string $userName): bool
+    {
+        if ($userName === null || $userName === '') {
+            return false;
+        }
+
+        if (!in_array(strtolower($userName), $this->keepNames(), true)) {
+            return false;
+        }
+
+        $this->log->warning('OidcBearer: single sign-on refused for a user of oidcRoleKeepUserNames ("' .
+            $userName . '"); this account signs in with its password only.');
+
+        return true;
+    }
+
+    /**
+     * @return string[] lower case
+     */
+    private function keepNames(): array
+    {
+        $keep = $this->config->get('oidcRoleKeepUserNames');
+
+        if (!is_array($keep)) {
+            return [];
+        }
+
+        $names = [];
+
+        foreach ($keep as $name) {
+            if (is_string($name) && $name !== '') {
+                $names[] = strtolower($name);
+            }
+        }
+
+        return $names;
     }
 
     private function apply(User $user, UserInfo $userInfo): void
@@ -82,12 +166,6 @@ class RoleUserProvider implements UserProvider
         }
 
         if ($user->isSuperAdmin() || $user->isPortal() || (!$user->isRegular() && !$user->isAdmin())) {
-            return;
-        }
-
-        $keep = $this->config->get('oidcRoleKeepUserNames');
-
-        if (is_array($keep) && in_array($user->getUserName(), $keep, true)) {
             return;
         }
 
