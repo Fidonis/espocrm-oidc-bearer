@@ -131,6 +131,23 @@ check('kept name not created', null, $signIn('keep.new', ['crm-user']));
 check('kept name: no user exists', null,
     $em->getRDBRepository('User')->where(['userName' => 'keep.new'])->findOne()?->getId());
 
+// A team id of digits only becomes an integer array key in PHP.
+$digits = '12345678901234567';
+if (!$em->getEntityById('Team', $digits)) {
+    $team = $em->getNewEntity('Team');
+    $team->set(['id' => $digits, 'name' => 'Digits']);
+    $em->saveEntity($team);
+}
+$writer->set('oidcRoleTeams', (object) [$digits => 'crm-user']);
+$writer->save();
+user($em, 'dora.digits', 'regular');
+$signIn('dora.digits', ['crm-user']);
+check('team id of digits only: granted', ['regular', [$digits]], state($em, 'dora.digits'));
+$signIn('dora.digits', ['other']);
+check('team id of digits only: withdrawn', ['regular', []], state($em, 'dora.digits'));
+$writer->set('oidcRoleTeams', (object) [$users => 'crm-user', $admins => 'crm-admin']);
+$writer->save();
+
 $signIn('nina.new', ['crm-admin']);
 $created = state($em, 'nina.new');
 check('new user created as admin', 'admin', $created[0]);

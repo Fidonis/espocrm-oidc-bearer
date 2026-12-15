@@ -198,6 +198,7 @@ class RoleUserProvider implements UserProvider
             $wanted = $current;
 
             foreach ($teams as $teamId => $group) {
+                $teamId = (string) $teamId;
                 $wanted = array_values(array_diff($wanted, [$teamId]));
 
                 if (in_array($group, $groups, true)) {
@@ -229,20 +230,22 @@ class RoleUserProvider implements UserProvider
     }
 
     /**
-     * @return array<string, string> team id => group
+     * @return array<int|string, string> team id => group
      */
     private function teamGroups(): array
     {
         $value = $this->config->get('oidcRoleTeams');
 
-        if (!is_object($value) && !is_array($value)) {
+        if (!is_object($value) && (!is_array($value) || array_is_list($value))) {
             return [];
         }
 
         $result = [];
 
+        // PHP turns an array key of digits only into an integer, and a team id may
+        // consist of digits only: apply() turns the key back into a string.
         foreach ((array) $value as $teamId => $group) {
-            if (is_string($teamId) && $teamId !== '' && is_string($group) && $group !== '') {
+            if ((string) $teamId !== '' && is_string($group) && $group !== '') {
                 $result[$teamId] = $group;
             }
         }

@@ -64,7 +64,15 @@ the identity provider's group claim (`oidcGroupClaim`), on every sign-in. Settin
 Super-admins, portal and API users are never changed. A sign-in whose token carries no
 group claim at all changes nothing and logs a warning: a missing mapper must not demote
 every administrator. After a change the user's cached access table is cleared, so the next
-request uses the new type. Bearer sign-ins (`X-Oidc-Token`) never change a user.
+request uses the new type. Bearer sign-ins (`X-Oidc-Token`) never change a user: with
+`oidcBearerAllowAdmin` on, a withdrawn administrator keeps the administrator type for
+bearer requests until the next browser sign-in.
+
+**The group claim must reach EspoCRM even for a user without any mapped group.** Keycloak
+leaves a claim out when its list is empty, which looks like a missing mapper, so the
+withdrawal of the user's last group would change nothing. Send a claim that is never
+empty, for example all realm roles of a client with full scope (each user has
+`default-roles-<realm>`), not only the groups named here.
 
 ## Operating notes
 
