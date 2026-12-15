@@ -70,6 +70,10 @@ IFS=. read -r h _ s <<<"$T"; c=$(call "$h.$(pl boss.test | b64).$s"); check "pay
 c=$(call garbage); check "malformed" 401 "$c"
 c=$(curl -s -o /dev/null -w '%{http_code}' "$U/App/user"); check "no credentials" 401 "$c"
 
+# User type and teams from the sign-in groups (RoleUserProvider), in the container.
+docker compose cp role-sync.php espocrm:/tmp/role-sync.php >/dev/null 2>&1
+docker compose exec -T espocrm su www-data -s /bin/sh -c "php /tmp/role-sync.php" || fails=$((fails+1))
+
 [ "${KEEP:-0}" = 1 ] || docker compose down -v -t 5 >/dev/null 2>&1
 rm -rf work
 echo "failures: $fails"; exit $((fails > 0))
