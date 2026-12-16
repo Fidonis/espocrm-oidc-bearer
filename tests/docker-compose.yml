@@ -1,4 +1,4 @@
-# Integration test stack: EspoCRM with the module, MariaDB and a static JWKS.
+# Integration test stack: EspoCRM with the module, MariaDB and a mock identity provider.
 name: oidc-bearer-test
 services:
   db:
@@ -12,12 +12,12 @@ services:
       test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
       interval: 5s
       retries: 30
-  jwks:
+  provider:
     image: docker.io/library/python:3.13-alpine
-    command: ["python", "-m", "http.server", "8000", "-d", "/srv"]
-    volumes: ["./work/jwks.json:/srv/jwks.json:ro"]
+    command: ["python", "/srv/provider.py"]
+    volumes: ["./provider.py:/srv/provider.py:ro", "./work/jwks.json:/srv/jwks.json:ro"]
   espocrm:
-    image: ${ESPOCRM_IMAGE:-docker.io/espocrm/espocrm:10.0.11-apache}
+    image: ${ESPOCRM_IMAGE:-docker.io/espocrm/espocrm:10.0.13-apache}
     depends_on:
       db: {condition: service_healthy}
     environment:
@@ -30,7 +30,7 @@ services:
       ESPOCRM_ADMIN_PASSWORD: test-admin-pw
       ESPOCRM_SITE_URL: http://127.0.0.1:18080
       ESPOCRM_CONFIG_USE_WEB_SOCKET: "false"
-      ESPOCRM_CONFIG_OIDC_JWKS_ENDPOINT: http://jwks:8000/jwks.json
+      ESPOCRM_CONFIG_OIDC_JWKS_ENDPOINT: http://provider:8000/jwks.json
       ESPOCRM_CONFIG_OIDC_USERNAME_CLAIM: preferred_username
       ESPOCRM_CONFIG_OIDC_BEARER_ISSUER: https://kc.example/realms/papaia
       ESPOCRM_CONFIG_OIDC_BEARER_AUDIENCE: mcp-espocrm

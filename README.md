@@ -64,9 +64,13 @@ the identity provider's group claim (`oidcGroupClaim`), on every sign-in. Settin
 Super-admins, portal and API users are never changed. A sign-in whose token carries no
 group claim at all changes nothing and logs a warning: a missing mapper must not demote
 every administrator. After a change the user's cached access table is cleared, so the next
-request uses the new type. Bearer sign-ins (`X-Oidc-Token`) never change a user: with
-`oidcBearerAllowAdmin` on, a withdrawn administrator keeps the administrator type for
-bearer requests until the next browser sign-in.
+request uses the new type, also in a session that is already open. Like EspoCRM's own OIDC
+sync, the change runs without EspoCRM's save hooks: the user's audit log and webhooks do not
+show it. The module writes it to EspoCRM's log at level `INFO`.
+
+Bearer sign-ins (`X-Oidc-Token`) never change a user: with `oidcBearerAllowAdmin` on, a
+withdrawn administrator keeps the administrator type for bearer requests until the next
+browser sign-in.
 
 **The group claim must reach EspoCRM even for a user without any mapped group.** Keycloak
 leaves a claim out when its list is empty, which looks like a missing mapper, so the
@@ -81,19 +85,28 @@ empty, for example all realm roles of a client with full scope (each user has
   come from one address, so the gateway should refuse invalid tokens itself.
 - Every request writes an auth log record, as for API users.
 - The module uses EspoCRM internals (`Login`, `Jwt\Token`, `Oidc\KeysProvider`,
-  `Oidc\UserProvider\Sync`). Run the tests before moving to a new EspoCRM release.
+  `Oidc\UserProvider\Sync`, `Oidc\UserProvider\UserRepository`). Run the tests
+  before moving to a new EspoCRM release.
 
 ## Tests
 
-`tests/run.sh` starts EspoCRM, MariaDB and a static key set in Docker, installs the
-module and runs 25 cases (valid person, service account and admin tokens; refused
-expired, untyped, multi-audience, foreign-issuer, foreign-key, unsigned, HMAC and
-tampered tokens) and, inside the container, `tests/role-sync.php` (grant, withdrawal,
-missing claim, break-glass user refused in any letter case and left unsynced, teams),
-then a bearer token for a kept user name. `ESPOCRM_IMAGE` selects the EspoCRM image; `KEEP=1` leaves the stack
-running.
+`tests/run.sh` starts EspoCRM, MariaDB and a mock identity provider in Docker, installs
+the module and runs:
 
-Tested with EspoCRM 10.0.11.
+- bearer sign-ins: valid person, service account and admin tokens; refused expired,
+  untyped, multi-audience, foreign-issuer, foreign-key, unsigned, HMAC and tampered
+  tokens;
+- browser sign-ins over HTTP: new administrator, promotion and withdrawal, team granted
+  and withdrawn, no change, missing group claim, the rights of an open session, and the
+  user's personal data;
+- inside the container, `tests/role-sync.php`: grant, withdrawal, missing claim,
+  break-glass user refused in any letter case and left unsynced, teams;
+- a bearer token for a kept user name.
+
+CI runs them on every pull request. `ESPOCRM_IMAGE` selects the EspoCRM image; `KEEP=1`
+leaves the stack running.
+
+Tested with EspoCRM 10.0.13.
 
 ## License
 

@@ -70,6 +70,88 @@ IFS=. read -r h _ s <<<"$T"; c=$(call "$h.$(pl boss.test | b64).$s"); check "pay
 c=$(call garbage); check "malformed" 401 "$c"
 c=$(curl -s -o /dev/null -w '%{http_code}' "$U/App/user"); check "no credentials" 401 "$c"
 
+# Browser sign-in (OIDC) over HTTP with the mock provider. Nobody is signed in while
+# EspoCRM changes the user, unlike in a script that runs as the system user.
+docker compose cp sign-in-setup.php espocrm:/tmp/sign-in-setup.php >/dev/null 2>&1
+docker compose exec -T espocrm su www-data -s /bin/sh -c "php /tmp/sign-in-setup.php" || fails=$((fails+1))
+sleep 3  # the web server's opcache rereads data/config.php after 2 s
+# sso USER GROUPS_JSON|none -> HTTP status; the answer (App/user) is in work/body
+sso(){
+  local groups="" code
+  [ "$2" = none ] || groups=",\"groups\":$2"
+  code=$(tok "$(printf '{"iss":"%s","aud":"espocrm","sub":"s-%s","preferred_username":"%s","family_name":"%s","exp":%s,"iat":%s%s}' \
+    "$ISS" "$1" "$1" "$1" "$exp" "$now" "$groups")")
+  curl -s -o work/body -w '%{http_code}' -H "Espo-Authorization: $(printf '**oidc:%s' "$code" | base64 | tr -d '\n')" "$U/App/user"
+}
+# session USER -> the credentials of the session the last sign-in opened
+session(){ printf '%s:%s' "$1" "$(python3 -c 'import json;print(json.load(open("work/body"))["token"])' 2>/dev/null)" | base64 | tr -d '\n'; }
+as(){ curl -s -o /dev/null -w '%{http_code}' -H "Espo-Authorization: $1" -H 'Espo-Authorization-By-Token: true' "$U/$2"; }
+# stored USER FIELD... -> values from the database, read by the break-glass administrator
+stored(){
+  local id
+  id=$(curl -s -G -u admin:test-admin-pw "$U/User" --data-urlencode 'where[0][type]=equals' \
+    --data-urlencode 'where[0][attribute]=userName' --data-urlencode "where[0][value]=$1" |
+    python3 -c 'import sys,json;print(json.load(sys.stdin)["list"][0]["id"])' 2>/dev/null)
+  shift
+  curl -s -u admin:test-admin-pw "$U/User/$id" | python3 -c '
+import json, sys
+user = json.load(sys.stdin)
+teams = user["teamsNames"]
+show = {
+    "type": lambda: user["type"],
+    "teams": lambda: "+".join(sorted(teams.values())) or "none",
+    "modified": lambda: user["modifiedAt"],
+    "roles": lambda: "+".join(sorted(user["rolesNames"].values())) or "none",
+    "lead": lambda: "+".join(teams[i] for i, c in user["teamsColumns"].items() if c.get("role") == "Lead") or "none",
+    "default": lambda: user["defaultTeamName"],
+    "mail": lambda: "+".join(sorted("%s/%s/%s" % (a["emailAddress"], a["primary"], a["optOut"]) for a in user["emailAddressData"])),
+    "phone": lambda: "+".join(sorted("%s/%s/%s/%s" % (a["phoneNumber"], a["type"], a["primary"], a["optOut"]) for a in user["phoneNumberData"])),
+}
+print(" ".join(show[name]() for name in sys.argv[1:]))' "$@" 2>/dev/null
+}
+
+c=$(sso ada.new '["crm-user","crm-admin"]'); check "new administrator signs in" 200 "$c"
+check "new administrator: stored type and teams" "admin CRM admins+CRM users" "$(stored ada.new type teams)"
+c=$(as "$(session ada.new)" Admin/jobs); check "new administrator reaches the administration" 200 "$c"
+c=$(sso ada.new none); check "token without groups signs in" 200 "$c"
+check "token without groups changes nothing" "admin CRM admins+CRM users" "$(stored ada.new type teams)"
+
+c=$(sso rita.new '["crm-user"]'); check "new regular user signs in" 200 "$c"
+check "new regular user: stored type and teams" "regular CRM users" "$(stored rita.new type teams)"
+c=$(as "$(session rita.new)" Admin/jobs); check "regular user is kept out of the administration" 403 "$c"
+c=$(sso rita.new '["crm-user","crm-admin"]'); check "regular user becomes administrator" 200 "$c"
+check "promotion: stored type and teams" "admin CRM admins+CRM users" "$(stored rita.new type teams)"
+S=$(session rita.new)
+c=$(as "$S" Admin/jobs); check "open session of the administrator" 200 "$c"
+c=$(sso rita.new '["crm-user"]'); check "administrator becomes regular user" 200 "$c"
+check "withdrawal: stored type and teams" "regular CRM users" "$(stored rita.new type teams)"
+c=$(as "$S" Admin/jobs); check "open session loses the administration" 403 "$c"
+c=$(as "$S" Account); check "open session keeps the rights of the team" 200 "$c"
+before=$(stored rita.new modified); sleep 2
+c=$(sso rita.new '["crm-user"]'); check "same groups again" 200 "$c"
+check "same groups again: user not written" "$before" "$(stored rita.new modified)"
+c=$(sso rita.new '["other"]'); check "team withdrawn" 200 "$c"
+check "team withdrawn: stored type and teams" "regular none" "$(stored rita.new type teams)"
+c=$(as "$S" Account); check "open session loses the rights of the team" 403 "$c"
+c=$(sso rita.new '["crm-user"]'); check "team granted" 200 "$c"
+c=$(as "$S" Account); check "open session gets the rights of the team" 200 "$c"
+
+personal="roles lead default mail phone"
+# shellcheck disable=SC2086
+before=$(stored olga.old $personal)
+check "olga.old: personal data before the sign-in" "Personal role Own team Own team" "$(printf '%s' "$before" | cut -d' ' -f1-6)"
+c=$(sso olga.old '["crm-user","crm-admin"]'); check "existing user becomes administrator" 200 "$c"
+check "existing user: own team stays" "admin CRM admins+CRM users+Own team" "$(stored olga.old type teams)"
+# shellcheck disable=SC2086
+check "promotion keeps the personal data" "$before" "$(stored olga.old $personal)"
+c=$(sso olga.old '[]'); check "existing user loses every group" 200 "$c"
+check "existing user: own team only" "regular Own team" "$(stored olga.old type teams)"
+# shellcheck disable=SC2086
+check "withdrawal keeps the personal data" "$before" "$(stored olga.old $personal)"
+log(){ docker compose exec -T espocrm sh -c "grep -h '$1' data/logs/*.log" | grep -c .; }
+check "log: new administrator with two teams" 2 "$(log 'now admin with 2 teams, from the sign-in groups')"
+check "log: no failed sign-in" 0 "$(log "Could not load .user. service")"
+
 # User type and teams from the sign-in groups (RoleUserProvider), in the container.
 docker compose cp role-sync.php espocrm:/tmp/role-sync.php >/dev/null 2>&1
 docker compose exec -T espocrm su www-data -s /bin/sh -c "php /tmp/role-sync.php" || fails=$((fails+1))
