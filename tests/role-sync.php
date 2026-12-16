@@ -21,11 +21,14 @@ use Espo\Entities\User;
 use Espo\Modules\OidcBearer\Classes\RoleUserProvider;
 use Espo\ORM\EntityManager;
 
+// The records of the test are prepared and read by the system user.
 $app = new Application();
 $app->setupSystemUser();
-$factory = $app->getInjectableFactory();
-$container = $app->getContainer();
-$em = $container->getByClass(EntityManager::class);
+$em = $app->getContainer()->getByClass(EntityManager::class);
+
+// The sign-in runs in an application of its own, in which nobody is signed in, as in
+// a real request: a hook that needs the signed-in user fails here.
+$factory = (new Application())->getInjectableFactory();
 
 $fails = 0;
 function check(string $name, mixed $want, mixed $got): void
