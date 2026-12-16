@@ -28,7 +28,6 @@ use Espo\Core\Authentication\Oidc\UserProvider\UserRepository;
 use Espo\Core\Utils\Config;
 use Espo\Core\Utils\Log;
 use Espo\Entities\User;
-use Espo\ORM\EntityManager;
 
 /**
  * Browser sign-in (OIDC): after EspoCRM's own provider found or created the
@@ -61,7 +60,6 @@ class RoleUserProvider implements UserProvider
         private DefaultUserProvider $defaultProvider,
         private OidcConfig $oidcConfig,
         private Config $config,
-        private EntityManager $entityManager,
         private AclCacheClearer $aclCacheClearer,
         private Sync $sync,
         private UserRepository $userRepository,
@@ -221,7 +219,10 @@ class RoleUserProvider implements UserProvider
             return;
         }
 
-        $this->entityManager->saveEntity($user);
+        // Nobody is signed in yet, and some of EspoCRM's save hooks need the signed-in
+        // user. EspoCRM's own OIDC repository saves without hooks, stores the teams and
+        // reads the user again, so the values used below are the stored ones.
+        $this->userRepository->save($user);
         // EspoCRM clears the cached access table only when a user is changed
         // through its API; here the next request must see the new type.
         $this->aclCacheClearer->clearForUser($user);
